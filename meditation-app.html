@@ -1,0 +1,651 @@
+import { useState, useEffect, useRef, useCallback } from "react";
+
+// ── ElevenLabs voices curated for meditation ──────────────────────────────────
+const EL_VOICES = [
+  { id:"LcfcDJNUP1GQjkzn1xUU", name:"Emily",   desc:"Calm · Female",   flag:"🇺🇸" },
+  { id:"GBv7mTt0atIp3Br8iCZE", name:"Thomas",  desc:"Calm · Male",     flag:"🇺🇸" },
+  { id:"piTKgcLEGmPE4e6mEKli", name:"Nicole",  desc:"Whisper · Female",flag:"🇺🇸" },
+  { id:"XrExE9yKIg1WjnnlVkGX", name:"Matilda", desc:"Warm · Female",   flag:"🇺🇸" },
+  { id:"onwK4e9ZLuTAKqWW03F9", name:"Daniel",  desc:"Deep · Male",     flag:"🇬🇧" },
+  { id:"21m00Tcm4TlvDq8ikWAM", name:"Rachel",  desc:"Soft · Female",   flag:"🇺🇸" },
+];
+
+const SESSIONS = [
+  { label:"5 min",  min:5  },
+  { label:"10 min", min:10 },
+  { label:"15 min", min:15 },
+  { label:"20 min", min:20 },
+  { label:"30 min", min:30 },
+];
+
+const BREATHE = [
+  { id:"478",    name:"4-7-8",  desc:"Anxiety relief", in:4, hold:7, out:8 },
+  { id:"box",    name:"Box",    desc:"Focus & clarity", in:4, hold:4, out:4 },
+  { id:"simple", name:"Simple", desc:"Easy & gentle",   in:4, hold:0, out:4 },
+];
+
+const THEMES = [
+  { id:"calm",    name:"Calm & Relax",    emoji:"🌿", color:"#5aab7a", desc:"Release tension, find stillness" },
+  { id:"focus",   name:"Focus & Clarity", emoji:"🔮", color:"#8878d0", desc:"Sharpen attention, clear the mind" },
+  { id:"sleep",   name:"Sleep Prep",      emoji:"🌙", color:"#5aaac8", desc:"Wind down into restful sleep" },
+  { id:"morning", name:"Morning Rise",    emoji:"☀️", color:"#c9a96e", desc:"Energise and set your intention" },
+];
+
+// ── Improved natural scripts with pauses ─────────────────────────────────────
+// Using "..." for natural breath pauses in the voice
+function getScript(themeId, totalSec, pattern) {
+  const q1 = Math.floor(totalSec / 4);
+  const mid = Math.floor(totalSec / 2);
+  const q3 = Math.floor((totalSec * 3) / 4);
+  const cycleLen = pattern.in + (pattern.hold || 0) + pattern.out + 3;
+
+  const intros = {
+    calm: [
+      { t:0,  text:"Welcome... Take a moment to settle in. Find a comfortable position... and gently allow your eyes to close." },
+      { t:9,  text:"Let your shoulders drop... your jaw soften... and feel the weight of your body release downward." },
+      { t:19, text:"You have nowhere to be right now... nothing to do... nowhere to go. This time is entirely yours." },
+      { t:29, text:`We're going to breathe together using the ${pattern.name} technique... Follow my lead... and let's begin.` },
+    ],
+    focus: [
+      { t:0,  text:"Welcome... Sit tall, with your spine long and your hands resting gently on your knees." },
+      { t:9,  text:"Take a slow breath in through your nose... and a long breath out through your mouth. Good." },
+      { t:19, text:"You are fully here... fully present... Let any scattered thoughts drift away like clouds on a breeze." },
+      { t:29, text:`We'll use ${pattern.name} breathing to anchor your attention. Follow each count with care.` },
+    ],
+    sleep: [
+      { t:0,  text:"Welcome... Lie down and let your whole body sink heavily into the surface beneath you." },
+      { t:9,  text:"Close your eyes... Let your arms fall gently at your sides... Feel yourself becoming still." },
+      { t:19, text:"There is nothing left to think about tonight... nothing left to solve. You are safe... you are at rest." },
+      { t:29, text:`Let's breathe with the ${pattern.name} pattern together... Each breath will carry you closer to sleep.` },
+    ],
+    morning: [
+      { t:0,  text:"Good morning... Sit comfortably and take a moment to truly arrive in this new day." },
+      { t:9,  text:"Take a deep breath in... filling your lungs completely... and let it go with a long, easy exhale." },
+      { t:19, text:"Before the day begins... take a quiet moment to set an intention. How do you want to show up today?" },
+      { t:29, text:`Let's wake up the mind gently together with ${pattern.name} breathing.` },
+    ],
+  };
+
+  const breathCues = {
+    "478": [
+      "Breathe in slowly... two... three... four.",
+      "Hold gently... two... three... four... five... six... seven.",
+      "Breathe out completely... two... three... four... five... six... seven... eight.",
+    ],
+    box: [
+      "Breathe in... two... three... four.",
+      "Hold... two... three... four.",
+      "Breathe out... two... three... four.",
+    ],
+    simple: [
+      "Gently breathe in... two... three... four.",
+      "And slowly breathe out... two... three... four.",
+    ],
+  };
+
+  const quarterCues = {
+    calm:    "You're doing beautifully... With every breath out... release a little more. Let your body grow heavier... softer... at ease.",
+    focus:   "Stay with the breath... When thoughts arise, simply notice them... and let them drift past. Your focus is deepening.",
+    sleep:   "Feel yourself sinking deeper into relaxation... Your mind is growing quiet... like a calm lake at dusk.",
+    morning: "Feel your energy beginning to stir... Each breath brings more clarity... more presence... more vitality.",
+  };
+
+  const midCues = {
+    calm:    "You are halfway through your session... Notice how different you feel already. Softer... quieter... more at peace.",
+    focus:   "You are halfway there... Your mind is clear and focused now. Distractions have faded. Only this moment remains.",
+    sleep:   "You are drifting deeper... Let your thoughts dissolve like mist in morning light. There is only stillness now.",
+    morning: "You are halfway through... Feel the gentle energy building within you. You are ready for whatever today holds.",
+  };
+
+  const q3Cues = {
+    calm:    "You are in the deepest part of your rest now... Stay here... in this quiet, gentle stillness. All is well.",
+    focus:   "Your concentration is at its peak... Rest in this clarity. Your mind is sharp, open, and ready.",
+    sleep:   "Sleep is very close now... Let every last thought dissolve... You are drifting... peacefully... softly away.",
+    morning: "You are almost ready... Take this final stretch of stillness to plant your intention firmly in your heart.",
+  };
+
+  const closings = {
+    calm: [
+      { dt:0,  text:"We're nearing the end of your session now... Begin to deepen your breath a little." },
+      { dt:10, text:"Feel the peace you've created within yourself... It doesn't leave when you open your eyes. You carry it with you." },
+      { dt:22, text:"When you're ready... gently wiggle your fingers and toes... and slowly open your eyes. Well done." },
+    ],
+    focus: [
+      { dt:0,  text:"We're coming to the end of your session... Begin to notice the clarity in your mind." },
+      { dt:10, text:"You are centred... grounded... and fully ready. Carry this focused energy into whatever comes next." },
+      { dt:22, text:"Take one final breath in... hold it briefly... and release everything. Open your eyes when you're ready." },
+    ],
+    sleep: [
+      { dt:0,  text:"Your session is complete... but there is nothing to do now. Simply continue to rest." },
+      { dt:10, text:"Your breathing is natural... slow... effortless. Let sleep come to you in its own time." },
+      { dt:22, text:"Goodnight... sleep deeply... and wake tomorrow feeling fully restored." },
+    ],
+    morning: [
+      { dt:0,  text:"We're reaching the end of your session... Take one final, full breath in." },
+      { dt:10, text:"You are energised... present... intentional. You've given yourself the best possible start to today." },
+      { dt:22, text:"Open your eyes gently... take your intention with you... and step forward with purpose. Have a wonderful day." },
+    ],
+  };
+
+  const script = [];
+
+  // Intro lines
+  intros[themeId].forEach(item => script.push({ time: item.t, text: item.text }));
+
+  // First breathing cycle set (~35s in)
+  breathCues[pattern.id].forEach((text, i) =>
+    script.push({ time: 38 + i * cycleLen, text })
+  );
+
+  // Quarter-way
+  script.push({ time: q1, text: quarterCues[themeId] });
+
+  // Second breathing cycle
+  breathCues[pattern.id].forEach((text, i) =>
+    script.push({ time: q1 + 20 + i * cycleLen, text })
+  );
+
+  // Mid-session
+  script.push({ time: mid - 5, text: "Take a moment now to notice how you feel... Don't think about it... just notice." });
+  script.push({ time: mid + 2, text: midCues[themeId] });
+
+  // Third breathing cycle
+  breathCues[pattern.id].forEach((text, i) =>
+    script.push({ time: mid + 20 + i * cycleLen, text })
+  );
+
+  // Three-quarter
+  script.push({ time: q3, text: q3Cues[themeId] });
+
+  // Closing sequence
+  const closeStart = totalSec - 44;
+  closings[themeId].forEach(item =>
+    script.push({ time: closeStart + item.dt, text: item.text })
+  );
+
+  return script
+    .filter(s => s.time >= 0 && s.time < totalSec)
+    .sort((a, b) => a.time - b.time);
+}
+
+// ── Stars ─────────────────────────────────────────────────────────────────────
+const STARS = Array.from({ length: 65 }, (_, i) => ({
+  id: i,
+  left: Math.random() * 100,
+  top: Math.random() * 100,
+  size: Math.random() * 2 + 0.4,
+  op: 0.1 + Math.random() * 0.25,
+}));
+
+// ── Progress ring ─────────────────────────────────────────────────────────────
+function Ring({ progress, size = 200, stroke = 7, color = "#8878d0", children }) {
+  const r = (size - stroke) / 2;
+  const circ = 2 * Math.PI * r;
+  const dash = circ * Math.min(1, Math.max(0, progress));
+  return (
+    <div style={{ position:"relative", width:size, height:size, display:"flex", alignItems:"center", justifyContent:"center" }}>
+      <svg width={size} height={size} style={{ position:"absolute", top:0, left:0, transform:"rotate(-90deg)" }}>
+        <circle cx={size/2} cy={size/2} r={r} fill="none" stroke="rgba(255,255,255,0.06)" strokeWidth={stroke} />
+        <circle cx={size/2} cy={size/2} r={r} fill="none" stroke={color} strokeWidth={stroke}
+          strokeDasharray={`${dash} ${circ}`} strokeLinecap="round"
+          style={{ transition:"stroke-dasharray 1s linear" }} />
+      </svg>
+      <div style={{ position:"relative", zIndex:1, textAlign:"center" }}>{children}</div>
+    </div>
+  );
+}
+
+// ── Helper components ─────────────────────────────────────────────────────────
+function Label({ text }) {
+  return <div style={{ fontSize:10, letterSpacing:2.5, textTransform:"uppercase", color:"rgba(221,230,245,0.35)", marginBottom:12 }}>{text}</div>;
+}
+
+// ── Main app ──────────────────────────────────────────────────────────────────
+export default function MindfulMoment() {
+  const [screen, setScreen]             = useState("home");
+  const [sessionMin, setSessionMin]     = useState(10);
+  const [theme, setTheme]               = useState(THEMES[0]);
+  const [pattern, setPattern]           = useState(BREATHE[0]);
+  const [voiceId, setVoiceId]           = useState(EL_VOICES[0].id);
+  const [apiKey, setApiKey]             = useState("");
+  const [apiKeyInput, setApiKeyInput]   = useState("");
+  const [showApiSetup, setShowApiSetup] = useState(false);
+  const [useEL, setUseEL]               = useState(false);
+  const [elStatus, setElStatus]         = useState(""); // "", "loading", "ok", "error"
+
+  const [secondsLeft, setSecondsLeft]   = useState(0);
+  const [isPlaying, setIsPlaying]       = useState(false);
+  const [breathPhase, setBreathPhase]   = useState("inhale");
+  const [breathSec, setBreathSec]       = useState(4);
+  const [currentLine, setCurrentLine]   = useState("");
+  const [sessionsDone, setSessionsDone] = useState(0);
+
+  const timerRef    = useRef(null);
+  const breathRef   = useRef(null);
+  const elapsedRef  = useRef(0);
+  const secsRef     = useRef(0);
+  const playRef     = useRef(false);
+  const audioRef    = useRef(null);
+  const apiKeyRef   = useRef("");
+  const voiceIdRef  = useRef(EL_VOICES[0].id);
+  const useELRef    = useRef(false);
+  const synth       = useRef(window.speechSynthesis);
+
+  useEffect(() => { apiKeyRef.current = apiKey; }, [apiKey]);
+  useEffect(() => { voiceIdRef.current = voiceId; }, [voiceId]);
+  useEffect(() => { useELRef.current = useEL; }, [useEL]);
+
+  // ── Speech functions ──────────────────────────────────────────────────────
+  async function speakElevenLabs(text) {
+    try {
+      setElStatus("loading");
+      const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceIdRef.current}/stream`, {
+        method: "POST",
+        headers: {
+          "xi-api-key": apiKeyRef.current,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          text,
+          model_id: "eleven_turbo_v2_5",
+          voice_settings: { stability: 0.75, similarity_boost: 0.75, style: 0.35, use_speaker_boost: false },
+        }),
+      });
+      if (!res.ok) throw new Error("ElevenLabs API error");
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      if (audioRef.current) { audioRef.current.pause(); URL.revokeObjectURL(audioRef.current.src); }
+      const audio = new Audio(url);
+      audioRef.current = audio;
+      audio.play();
+      setElStatus("ok");
+      setCurrentLine(text);
+    } catch (e) {
+      setElStatus("error");
+      speakFallback(text);
+    }
+  }
+
+  function speakFallback(text) {
+    synth.current.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.rate = 0.82; u.pitch = 0.9; u.volume = 1;
+    const voices = synth.current.getVoices().filter(v => v.lang.startsWith("en"));
+    if (voices.length) u.voice = voices[0];
+    synth.current.speak(u);
+    setCurrentLine(text);
+  }
+
+  function speak(text) {
+    if (useELRef.current && apiKeyRef.current) {
+      speakElevenLabs(text);
+    } else {
+      speakFallback(text);
+    }
+  }
+
+  function stopSpeech() {
+    synth.current.cancel();
+    if (audioRef.current) { audioRef.current.pause(); audioRef.current = null; }
+  }
+
+  // ── Test API key ──────────────────────────────────────────────────────────
+  async function testApiKey(key) {
+    try {
+      const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${EL_VOICES[0].id}/stream`, {
+        method: "POST",
+        headers: { "xi-api-key": key, "Content-Type": "application/json" },
+        body: JSON.stringify({ text: "Hello, I am your meditation guide.", model_id: "eleven_turbo_v2_5", voice_settings:{ stability:0.75, similarity_boost:0.75 } }),
+      });
+      if (!res.ok) return false;
+      const blob = await res.blob();
+      const audio = new Audio(URL.createObjectURL(blob));
+      audio.play();
+      return true;
+    } catch { return false; }
+  }
+
+  // ── Breathing ─────────────────────────────────────────────────────────────
+  function startBreath(pat) {
+    clearInterval(breathRef.current);
+    let phase = "inhale", sec = pat.in;
+    setBreathPhase("inhale"); setBreathSec(pat.in);
+    breathRef.current = setInterval(() => {
+      sec--;
+      if (sec <= 0) {
+        if (phase === "inhale")    { phase = pat.hold > 0 ? "hold" : "exhale"; sec = pat.hold > 0 ? pat.hold : pat.out; }
+        else if (phase === "hold") { phase = "exhale"; sec = pat.out; }
+        else                       { phase = "inhale"; sec = pat.in; }
+      }
+      setBreathPhase(phase); setBreathSec(sec);
+    }, 1000);
+  }
+
+  // ── Session ───────────────────────────────────────────────────────────────
+  const startSession = useCallback(() => {
+    const total  = sessionMin * 60;
+    const script = getScript(theme.id, total, pattern);
+    elapsedRef.current = 0;
+    secsRef.current    = total;
+    playRef.current    = true;
+    setSecondsLeft(total); setIsPlaying(true); setCurrentLine(""); setScreen("session");
+    startBreath(pattern);
+    let idx = 0;
+    timerRef.current = setInterval(() => {
+      if (!playRef.current) return;
+      const elapsed = ++elapsedRef.current;
+      const left    = --secsRef.current;
+      setSecondsLeft(left);
+      while (idx < script.length && script[idx].time <= elapsed) { speak(script[idx].text); idx++; }
+      if (left <= 0) {
+        clearInterval(timerRef.current); clearInterval(breathRef.current);
+        playRef.current = false; setIsPlaying(false);
+        setSessionsDone(p => p + 1);
+        setTimeout(() => speak("Your session is complete... Take a moment to appreciate the stillness you've created. Well done."), 800);
+        setScreen("complete");
+      }
+    }, 1000);
+    setTimeout(() => speak(script[0]?.text || "Let us begin."), 600);
+  }, [sessionMin, theme, pattern, apiKey, voiceId, useEL]);
+
+  const togglePause = useCallback(() => {
+    if (playRef.current) {
+      playRef.current = false; setIsPlaying(false);
+      stopSpeech(); clearInterval(breathRef.current);
+    } else {
+      playRef.current = true; setIsPlaying(true);
+      startBreath(pattern);
+    }
+  }, [pattern]);
+
+  const endSession = useCallback(() => {
+    clearInterval(timerRef.current); clearInterval(breathRef.current);
+    stopSpeech(); playRef.current = false;
+    setIsPlaying(false); setScreen("home");
+  }, []);
+
+  useEffect(() => () => { clearInterval(timerRef.current); clearInterval(breathRef.current); stopSpeech(); }, []);
+
+  // ── Derived values ────────────────────────────────────────────────────────
+  const total    = sessionMin * 60;
+  const progress = total > 0 ? (total - secondsLeft) / total : 0;
+  const mins     = Math.floor(secondsLeft / 60);
+  const secs     = secondsLeft % 60;
+  const bColor   = breathPhase === "inhale" ? "#5aab7a" : breathPhase === "hold" ? "#c9a96e" : "#8878d0";
+  const bLabel   = breathPhase === "inhale" ? "Breathe In" : breathPhase === "hold" ? "Hold" : "Breathe Out";
+  const bProg    = breathPhase === "inhale" ? 1-(breathSec/pattern.in)
+                 : breathPhase === "hold"   ? 1-(breathSec/(pattern.hold||1))
+                 : 1-(breathSec/pattern.out);
+  const accent   = theme.color;
+
+  // ── Render ────────────────────────────────────────────────────────────────
+  return (
+    <div style={{ minHeight:"100vh", background:"#181c30", fontFamily:"system-ui,sans-serif", color:"#dde6f5", overflowX:"hidden", position:"relative" }}>
+      <div style={{ position:"fixed", inset:0, background:"#181c30", zIndex:0 }} />
+      <div style={{ position:"fixed", inset:0, zIndex:0, pointerEvents:"none",
+        background:`radial-gradient(ellipse 80% 50% at 30% 0%,${accent}1a 0%,transparent 60%),radial-gradient(ellipse 100% 60% at 70% 100%,rgba(80,60,160,0.12) 0%,transparent 55%)` }} />
+      <div style={{ position:"fixed", inset:0, zIndex:0, pointerEvents:"none", overflow:"hidden" }}>
+        {STARS.map(s => <div key={s.id} style={{ position:"absolute", borderRadius:"50%", background:`rgba(255,255,255,${s.op})`, width:s.size, height:s.size, left:`${s.left}%`, top:`${s.top}%` }} />)}
+      </div>
+
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,600;1,400&display=swap');
+        * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+        input[type=range]{-webkit-appearance:none;appearance:none;height:4px;background:transparent;outline:none;cursor:pointer;width:100%;}
+        input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;border-radius:50%;background:${accent};cursor:pointer;}
+        @keyframes fadeUp{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:translateY(0)}}
+        @keyframes blink{0%,100%{opacity:0.35}50%{opacity:0.85}}
+        @keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+      `}</style>
+
+      <div style={{ position:"relative", zIndex:1, maxWidth:460, margin:"0 auto", padding:"0 16px 56px" }}>
+
+        {/* ── HOME ── */}
+        {screen === "home" && <>
+
+          {/* Header */}
+          <div style={{ textAlign:"center", padding:"38px 0 22px", animation:"fadeUp 0.5s ease both" }}>
+            <div style={{ fontSize:11, letterSpacing:3, textTransform:"uppercase", color:accent, opacity:0.85, marginBottom:10 }}>✦ AI Voice Guided · Free · Offline</div>
+            <div style={{ fontFamily:"'Playfair Display',serif", fontSize:38, fontWeight:400, lineHeight:1.1 }}>
+              Mindful<em style={{ fontStyle:"italic", color:accent }}>Moment</em>
+            </div>
+            <div style={{ marginTop:8, fontSize:13, color:"rgba(221,230,245,0.45)", fontWeight:300 }}>Your personal meditation guide</div>
+            {sessionsDone > 0 && (
+              <div style={{ marginTop:12, display:"inline-flex", alignItems:"center", gap:6, padding:"6px 16px", background:`${accent}18`, border:`1px solid ${accent}30`, borderRadius:100, fontSize:12, color:accent }}>
+                🧘 {sessionsDone} session{sessionsDone > 1 ? "s" : ""} completed
+              </div>
+            )}
+          </div>
+
+          {/* Theme */}
+          <div style={{ marginBottom:20, animation:"fadeUp 0.5s 0.07s ease both" }}>
+            <Label text="Meditation Theme" />
+            <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:8 }}>
+              {THEMES.map(t => (
+                <button key={t.id} onClick={() => setTheme(t)}
+                  style={{ padding:"13px 12px", borderRadius:16, border:`1px solid ${theme.id===t.id ? t.color+"55" : "rgba(255,255,255,0.08)"}`, background:theme.id===t.id ? `${t.color}14` : "rgba(255,255,255,0.04)", cursor:"pointer", textAlign:"left", fontFamily:"inherit", transition:"all 0.2s", boxShadow:theme.id===t.id ? `0 0 16px ${t.color}22` : "none" }}
+                  onTouchStart={e=>e.currentTarget.style.transform="scale(0.97)"} onTouchEnd={e=>e.currentTarget.style.transform="scale(1)"}
+                  onMouseDown={e=>e.currentTarget.style.transform="scale(0.97)"} onMouseUp={e=>e.currentTarget.style.transform="scale(1)"}>
+                  <div style={{ fontSize:20, marginBottom:5 }}>{t.emoji}</div>
+                  <div style={{ fontSize:13, fontWeight:600, color:theme.id===t.id ? t.color : "rgba(221,230,245,0.7)" }}>{t.name}</div>
+                  <div style={{ fontSize:10, color:"rgba(221,230,245,0.32)", marginTop:2, lineHeight:1.4 }}>{t.desc}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Session length */}
+          <div style={{ marginBottom:20, animation:"fadeUp 0.5s 0.12s ease both" }}>
+            <Label text="Session Length" />
+            <div style={{ display:"flex", gap:7 }}>
+              {SESSIONS.map(s => (
+                <button key={s.min} onClick={() => setSessionMin(s.min)}
+                  style={{ flex:1, padding:"13px 4px", borderRadius:14, border:`1px solid ${sessionMin===s.min ? accent+"55" : "rgba(255,255,255,0.08)"}`, background:sessionMin===s.min ? `${accent}18` : "rgba(255,255,255,0.04)", fontSize:11.5, fontWeight:600, cursor:"pointer", color:sessionMin===s.min ? accent : "rgba(221,230,245,0.45)", transition:"all 0.2s", fontFamily:"inherit" }}>
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Breathing pattern */}
+          <div style={{ marginBottom:20, animation:"fadeUp 0.5s 0.17s ease both" }}>
+            <Label text="Breathing Pattern" />
+            <div style={{ display:"flex", gap:7 }}>
+              {BREATHE.map(b => (
+                <button key={b.id} onClick={() => setPattern(b)}
+                  style={{ flex:1, padding:"11px 6px", borderRadius:14, border:`1px solid ${pattern.id===b.id ? accent+"55" : "rgba(255,255,255,0.08)"}`, background:pattern.id===b.id ? `${accent}18` : "rgba(255,255,255,0.04)", cursor:"pointer", fontFamily:"inherit", transition:"all 0.2s", textAlign:"center" }}>
+                  <div style={{ fontSize:13, fontWeight:600, color:pattern.id===b.id ? accent : "rgba(221,230,245,0.6)" }}>{b.name}</div>
+                  <div style={{ fontSize:10, color:"rgba(221,230,245,0.3)", marginTop:2 }}>{b.desc}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Voice section */}
+          <div style={{ marginBottom:20, animation:"fadeUp 0.5s 0.22s ease both" }}>
+            <Label text="Guide Voice" />
+
+            {/* ElevenLabs toggle */}
+            <div style={{ background:"rgba(255,255,255,0.04)", border:"1px solid rgba(255,255,255,0.08)", borderRadius:16, padding:"14px 16px", marginBottom:10 }}>
+              <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom: useEL ? 14 : 0 }}>
+                <div>
+                  <div style={{ fontSize:13, fontWeight:600, color: useEL ? "#c9a96e" : "rgba(221,230,245,0.6)" }}>
+                    ✨ ElevenLabs AI Voices
+                  </div>
+                  <div style={{ fontSize:10, color:"rgba(221,230,245,0.32)", marginTop:2 }}>
+                    {useEL && apiKey ? "Hyper-realistic AI voice active" : "Ultra-realistic, human-sounding voices"}
+                  </div>
+                </div>
+                <button onClick={() => { setUseEL(v => !v); if (!useEL) setShowApiSetup(true); }}
+                  style={{ width:44, height:24, borderRadius:12, background: useEL ? "#c9a96e" : "rgba(255,255,255,0.12)", border:"none", cursor:"pointer", position:"relative", transition:"background 0.3s", flexShrink:0 }}>
+                  <div style={{ width:18, height:18, borderRadius:"50%", background:"white", position:"absolute", top:3, left: useEL ? 23 : 3, transition:"left 0.3s", boxShadow:"0 1px 4px rgba(0,0,0,0.3)" }} />
+                </button>
+              </div>
+
+              {useEL && (
+                <>
+                  {/* API Key input */}
+                  <div style={{ marginBottom:12 }}>
+                    <div style={{ fontSize:10, color:"rgba(221,230,245,0.35)", marginBottom:6 }}>
+                      FREE at elevenlabs.io → Sign up → API Keys
+                    </div>
+                    <div style={{ display:"flex", gap:6 }}>
+                      <input
+                        type="password"
+                        placeholder="Paste your ElevenLabs API key..."
+                        value={apiKeyInput}
+                        onChange={e => setApiKeyInput(e.target.value)}
+                        style={{ flex:1, padding:"9px 12px", background:"rgba(0,0,0,0.25)", border:"1px solid rgba(255,255,255,0.12)", borderRadius:10, color:"#dde6f5", fontSize:12, fontFamily:"inherit", outline:"none" }}
+                      />
+                      <button
+                        onClick={async () => {
+                          const ok = await testApiKey(apiKeyInput);
+                          if (ok) { setApiKey(apiKeyInput); setElStatus("ok"); }
+                          else setElStatus("error");
+                        }}
+                        style={{ padding:"9px 14px", borderRadius:10, background:`${accent}22`, border:`1px solid ${accent}44`, color:accent, fontSize:12, cursor:"pointer", fontFamily:"inherit", whiteSpace:"nowrap" }}>
+                        Test & Save
+                      </button>
+                    </div>
+                    {elStatus === "ok"    && <div style={{ fontSize:11, color:"#5aab7a", marginTop:6 }}>✓ Connected! ElevenLabs AI voice is active.</div>}
+                    {elStatus === "error" && <div style={{ fontSize:11, color:"#d47a7a", marginTop:6 }}>✗ Key didn't work. Check it and try again.</div>}
+                    {!apiKey && <div style={{ fontSize:10, color:"rgba(221,230,245,0.25)", marginTop:5 }}>Without a key, falls back to your device voice.</div>}
+                  </div>
+
+                  {/* Voice picker */}
+                  <div style={{ fontSize:10, color:"rgba(221,230,245,0.35)", marginBottom:8 }}>Choose your AI guide</div>
+                  <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr", gap:6 }}>
+                    {EL_VOICES.map(v => (
+                      <button key={v.id} onClick={() => setVoiceId(v.id)}
+                        style={{ padding:"8px 6px", borderRadius:10, border:`1px solid ${voiceId===v.id ? "#c9a96e55" : "rgba(255,255,255,0.08)"}`, background:voiceId===v.id ? "rgba(201,169,110,0.15)" : "rgba(255,255,255,0.04)", cursor:"pointer", fontFamily:"inherit", textAlign:"center", transition:"all 0.2s" }}>
+                        <div style={{ fontSize:14, marginBottom:2 }}>{v.flag}</div>
+                        <div style={{ fontSize:11.5, fontWeight:600, color:voiceId===v.id ? "#c9a96e" : "rgba(221,230,245,0.65)" }}>{v.name}</div>
+                        <div style={{ fontSize:9, color:"rgba(221,230,245,0.3)", marginTop:1 }}>{v.desc}</div>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* Fallback device voice notice */}
+            {!useEL && (
+              <div style={{ fontSize:11, color:"rgba(221,230,245,0.3)", textAlign:"center", padding:"6px 0" }}>
+                Using your device's built-in voice · Enable ElevenLabs above for AI quality
+              </div>
+            )}
+          </div>
+
+          {/* Begin button */}
+          <div style={{ animation:"fadeUp 0.5s 0.27s ease both" }}>
+            <button onClick={startSession}
+              style={{ width:"100%", padding:"18px", borderRadius:20, background:`linear-gradient(135deg,${accent},${accent}cc)`, border:"none", cursor:"pointer", fontSize:17, fontWeight:600, color:"white", letterSpacing:0.5, fontFamily:"inherit", boxShadow:`0 6px 28px ${accent}40`, transition:"transform 0.15s" }}
+              onTouchStart={e=>e.currentTarget.style.transform="scale(0.98)"} onTouchEnd={e=>e.currentTarget.style.transform="scale(1)"}
+              onMouseDown={e=>e.currentTarget.style.transform="scale(0.98)"} onMouseUp={e=>e.currentTarget.style.transform="scale(1)"}>
+              🧘 Begin {sessionMin}-Min {theme.name}
+            </button>
+            <div style={{ textAlign:"center", marginTop:9, fontSize:11, color:"rgba(221,230,245,0.22)" }}>
+              {useEL && apiKey ? "✨ ElevenLabs AI voice ready" : "Device voice · works fully offline ✈️"}
+            </div>
+          </div>
+        </>}
+
+        {/* ── SESSION ── */}
+        {screen === "session" && (
+          <div style={{ display:"flex", flexDirection:"column", alignItems:"center", padding:"36px 0 20px", animation:"fadeUp 0.5s ease both" }}>
+            <div style={{ fontSize:11, letterSpacing:3, textTransform:"uppercase", color:accent, opacity:0.8, marginBottom:6 }}>✦ {theme.name}</div>
+            <div style={{ fontFamily:"'Playfair Display',serif", fontSize:26, fontWeight:400, marginBottom:26, color:"rgba(221,230,245,0.85)" }}>
+              {theme.emoji} In session
+            </div>
+
+            <Ring progress={progress} size={216} stroke={6} color={accent}>
+              <Ring progress={bProg} size={166} stroke={5} color={bColor}>
+                <div style={{ textAlign:"center", padding:"0 6px" }}>
+                  <div style={{ fontSize:11, color:"rgba(221,230,245,0.42)", letterSpacing:1, textTransform:"uppercase", marginBottom:4 }}>{bLabel}</div>
+                  <div style={{ fontSize:46, fontWeight:200, color:"#dde6f5", lineHeight:1, letterSpacing:-2 }}>
+                    {String(mins).padStart(2,"0")}:{String(secs).padStart(2,"0")}
+                  </div>
+                  <div style={{ fontSize:11, color:"rgba(221,230,245,0.3)", marginTop:3 }}>remaining</div>
+                  <div style={{ fontSize:30, fontWeight:300, color:bColor, marginTop:5, transition:"color 0.5s" }}>{breathSec}s</div>
+                </div>
+              </Ring>
+            </Ring>
+
+            {/* Spoken line display */}
+            <div style={{ minHeight:68, margin:"18px 0 12px", maxWidth:320, width:"100%", textAlign:"center", padding:"0 8px" }}>
+              {elStatus === "loading"
+                ? <div style={{ fontSize:12, color:"rgba(221,230,245,0.3)", display:"flex", alignItems:"center", justifyContent:"center", gap:6 }}>
+                    <div style={{ width:10, height:10, borderRadius:"50%", border:`2px solid ${accent}`, borderTopColor:"transparent", animation:"spin 0.8s linear infinite" }}/>
+                    Generating voice...
+                  </div>
+                : currentLine
+                  ? <div key={currentLine} style={{ fontSize:15, color:"rgba(221,230,245,0.8)", lineHeight:1.65, fontStyle:"italic", animation:"fadeUp 0.4s ease both" }}>"{currentLine}"</div>
+                  : <div style={{ fontSize:13, color:"rgba(221,230,245,0.2)", animation:"blink 2s ease infinite" }}>● listening</div>}
+            </div>
+
+            {/* Breath bar */}
+            <div style={{ width:"100%", maxWidth:300, marginBottom:24 }}>
+              <div style={{ height:3, background:"rgba(255,255,255,0.07)", borderRadius:2 }}>
+                <div style={{ height:"100%", width:`${bProg*100}%`, background:bColor, borderRadius:2, transition:"width 1s linear,background 0.5s" }} />
+              </div>
+              <div style={{ display:"flex", justifyContent:"space-between", marginTop:6 }}>
+                <span style={{ fontSize:10, color:breathPhase==="inhale" ? bColor : "rgba(221,230,245,0.22)", transition:"color 0.3s" }}>In {pattern.in}s</span>
+                {pattern.hold > 0 && <span style={{ fontSize:10, color:breathPhase==="hold" ? bColor : "rgba(221,230,245,0.22)", transition:"color 0.3s" }}>Hold {pattern.hold}s</span>}
+                <span style={{ fontSize:10, color:breathPhase==="exhale" ? bColor : "rgba(221,230,245,0.22)", transition:"color 0.3s" }}>Out {pattern.out}s</span>
+              </div>
+            </div>
+
+            <button onClick={togglePause}
+              style={{ width:64, height:64, borderRadius:"50%", background:`linear-gradient(135deg,${accent},${accent}bb)`, border:"none", cursor:"pointer", display:"flex", alignItems:"center", justifyContent:"center", boxShadow:`0 4px 22px ${accent}44`, marginBottom:18, transition:"transform 0.15s" }}
+              onTouchStart={e=>e.currentTarget.style.transform="scale(0.93)"} onTouchEnd={e=>e.currentTarget.style.transform="scale(1)"}
+              onMouseDown={e=>e.currentTarget.style.transform="scale(0.93)"} onMouseUp={e=>e.currentTarget.style.transform="scale(1)"}>
+              {isPlaying
+                ? <svg viewBox="0 0 24 24" width={26} height={26} fill="white"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
+                : <svg viewBox="0 0 24 24" width={26} height={26} fill="white" style={{ marginLeft:2 }}><path d="M8 5v14l11-7z"/></svg>}
+            </button>
+
+            <button onClick={endSession} style={{ background:"none", border:"1px solid rgba(255,255,255,0.1)", borderRadius:100, padding:"8px 22px", color:"rgba(221,230,245,0.35)", fontSize:12, cursor:"pointer", fontFamily:"inherit" }}>
+              End Session
+            </button>
+          </div>
+        )}
+
+        {/* ── COMPLETE ── */}
+        {screen === "complete" && (
+          <div style={{ display:"flex", flexDirection:"column", alignItems:"center", padding:"56px 16px 20px", animation:"fadeUp 0.5s ease both", textAlign:"center" }}>
+            <div style={{ fontSize:68, marginBottom:18 }}>🧘</div>
+            <div style={{ fontFamily:"'Playfair Display',serif", fontSize:32, fontWeight:400, marginBottom:8 }}>
+              Well <em style={{ fontStyle:"italic", color:accent }}>done</em>
+            </div>
+            <div style={{ fontSize:15, color:"rgba(221,230,245,0.5)", marginBottom:6 }}>You completed your {sessionMin}-minute {theme.name} session</div>
+            <div style={{ fontSize:13, color:accent, marginBottom:36 }}>🌟 {sessionsDone} session{sessionsDone > 1 ? "s" : ""} completed today</div>
+
+            <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr", gap:10, width:"100%", maxWidth:320, marginBottom:36 }}>
+              {[
+                { label:"Duration",  val:`${sessionMin} min`,       icon:"⏱" },
+                { label:"Theme",     val:theme.name.split(" ")[0],  icon:theme.emoji },
+                { label:"Breathing", val:pattern.name,              icon:"🌬️" },
+              ].map(item => (
+                <div key={item.label} style={{ background:"rgba(255,255,255,0.05)", border:"1px solid rgba(255,255,255,0.08)", borderRadius:14, padding:"14px 8px" }}>
+                  <div style={{ fontSize:22, marginBottom:4 }}>{item.icon}</div>
+                  <div style={{ fontSize:10, color:"rgba(221,230,245,0.35)", marginBottom:3 }}>{item.label}</div>
+                  <div style={{ fontSize:12, fontWeight:600 }}>{item.val}</div>
+                </div>
+              ))}
+            </div>
+
+            <button onClick={() => setScreen("home")}
+              style={{ width:"100%", maxWidth:320, padding:"16px", borderRadius:18, background:`linear-gradient(135deg,${accent},${accent}bb)`, border:"none", cursor:"pointer", fontSize:16, fontWeight:600, color:"white", fontFamily:"inherit", boxShadow:`0 6px 24px ${accent}33`, marginBottom:10 }}>
+              🔄 New Session
+            </button>
+            <button onClick={startSession}
+              style={{ width:"100%", maxWidth:320, padding:"14px", borderRadius:18, background:`${accent}14`, border:`1px solid ${accent}30`, cursor:"pointer", fontSize:15, fontWeight:500, color:accent, fontFamily:"inherit" }}>
+              ↩ Repeat {sessionMin} min
+            </button>
+          </div>
+        )}
+
+      </div>
+    </div>
+  );
+}
